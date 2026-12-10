@@ -4,6 +4,8 @@
 
 ## 实测结果
 
+以下体积为 `0.1.0` 的打包基线；新版本重新构建后，以 `release/` 中实际产物为准。
+
 ### macOS 26.5.1 / arm64 / Qt 6.12.0 / PyInstaller 6.22.3
 
 | 阶段 | 体积 | 说明 |
@@ -79,7 +81,7 @@ python packaging/build.py --no-dmg        # 只出 zip
   又慢又容易失败，而 dmg 的核心价值（双击挂载、拖进 Applications）不依赖窗口布局。
 
 挂载验证：卷里有 `Snipdraw.app` 和 `Applications` 软链，且直接从卷里跑
-`Snipdraw.app/Contents/MacOS/Snipdraw --version` 能出 `Snipdraw 0.1.0`。
+`Snipdraw.app/Contents/MacOS/Snipdraw --version` 能输出当前版本（如 `Snipdraw 0.2.0`）。
 
 ## Windows 安装包（setup.exe）
 

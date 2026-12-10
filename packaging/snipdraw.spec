@@ -18,6 +18,17 @@ from pathlib import Path
 SPEC_DIR = Path(SPECPATH)
 ROOT = SPEC_DIR.parent
 
+
+def _project_version() -> str:
+    init_path = ROOT / "snipdraw" / "__init__.py"
+    for line in init_path.read_text(encoding="utf-8").splitlines():
+        if line.startswith("__version__"):
+            return line.split("=", 1)[1].strip().strip("\"'")
+    return "0.0.0"
+
+
+APP_VERSION = _project_version()
+
 ASSETS = ROOT / "assets"
 ICNS = ASSETS / "Snipdraw.icns"      # macOS 图标（assets/icon-1024.png 是母版）
 ICO = ASSETS / "Snipdraw.ico"        # Windows 图标
@@ -222,8 +233,8 @@ info_plist = {
     "CFBundleName": "Snipdraw",
     "CFBundleDisplayName": "Snipdraw",
     "CFBundleIdentifier": "store.ll.snipdraw",
-    "CFBundleShortVersionString": "0.1.0",
-    "CFBundleVersion": "0.1.0",
+    "CFBundleShortVersionString": APP_VERSION,
+    "CFBundleVersion": APP_VERSION,
     "NSHighResolutionCapable": True,
     # 常驻托盘应用：不要 Dock 图标，跟 Snipaste 一致
     "LSUIElement": True,

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "snipdraw"
-version = "0.1.0"
+version = "0.2.0"
 description = "跨平台截图标注工具，借鉴 Snipaste 的交互范式"
 readme = "README.md"
 requires-python = ">=3.10,<3.14"

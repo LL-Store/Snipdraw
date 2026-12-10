@@ -11,7 +11,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication
-from PySide6.QtWidgets import QApplication, QDialog
+from PySide6.QtWidgets import QApplication, QDialog, QFileDialog
 
 from . import __version__
 from .core import storage
@@ -182,6 +182,12 @@ class SnipdrawApp(QObject):
             )
             return
 
+        if action == "save_as":
+            path = self._save_as(image)
+            if path is not None:
+                self.tray.notify("Snipdraw", f"已另存为 {path.name}")
+            return
+
         messages: list[str] = []
         want_copy = action in ("done", "copy") and (action == "copy" or self.settings.auto_copy)
         want_save = action == "save" or (action == "done" and self.settings.auto_save)
@@ -217,7 +223,7 @@ class SnipdrawApp(QObject):
     def _on_overlay_failed(self, message: str) -> None:
         self.tray.notify("Snipdraw 截图失败", message, 6000)
 
-    def _save(self, image) -> Path | None:
+    def _save_as(self, image) -> Path | None:
         directory = storage.resolve_save_dir(self.settings)
         try:
             directory.mkdir(parents=True, exist_ok=True)
@@ -225,9 +231,47 @@ class SnipdrawApp(QObject):
             self.tray.notify("Snipdraw", f"无法创建目录：{error}", 6000)
             return None
 
-        name = storage.build_filename(self.settings.image_format)
-        path = storage.unique_path(directory, name)
-        fmt = "JPG" if self.settings.image_format == "jpg" else "PNG"
+        default_name = storage.build_filename(self.settings.image_format)
+        selected, _ = QFileDialog.getSaveFileName(
+            None,
+            "保存截图",
+            str(directory / default_name),
+            "PNG 图片 (*.png);;JPEG 图片 (*.jpg *.jpeg)",
+        )
+        if not selected:
+            return None
+
+        path = Path(selected)
+        if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+            suffix = ".png" if self.settings.image_format == "png" else ".jpg"
+            path = path.with_suffix(suffix)
+        return self._save(image, path)
+
+    def _save(self, image, path: Path | None = None) -> Path | None:
+        if path is None:
+            directory = storage.resolve_save_dir(self.settings)
+            try:
+                directory.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                self.tray.notify("Snipdraw", f"无法创建目录：{error}", 6000)
+                return None
+
+            name = storage.build_filename(self.settings.image_format)
+            path = storage.unique_path(directory, name)
+        else:
+            try:
+                path.parent.mkdir(parents=True, exist_ok=True)
+            except OSError as error:
+                self.tray.notify("Snipdraw", f"无法创建目录：{error}", 6000)
+                return None
+
+        suffix = path.suffix.lower()
+        if suffix in (".jpg", ".jpeg"):
+            fmt = "JPG"
+        elif suffix == ".png":
+            fmt = "PNG"
+        else:
+            fmt = "JPG" if self.settings.image_format == "jpg" else "PNG"
         quality = self.settings.jpeg_quality if fmt == "JPG" else -1
         if not image.save(str(path), fmt, quality):
             self.tray.notify("Snipdraw", f"保存失败：{path}", 6000)

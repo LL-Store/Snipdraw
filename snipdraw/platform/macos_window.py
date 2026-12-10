@@ -17,6 +17,9 @@ from PySide6.QtGui import QGuiApplication
 
 LEVEL_ABOVE_SYSTEM = 1000              # NSScreenSaverWindowLevel
 NS_FLOATING = 3                        # NSFloatingWindowLevel，贴图用
+# 中文输入法候选面板可能位于 pop-up/modal 层级（101/102）。文字输入期间把标注窗
+# 降到 100：仍高于普通窗口、菜单栏和 Dock，但不会盖住系统候选词窗口。
+LEVEL_TEXT_INPUT = 100
 COLLECTION_ALL_SPACES = (1 << 0) | (1 << 8)   # CanJoinAllSpaces | FullScreenAuxiliary
 
 _SEND_OBJECT = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)

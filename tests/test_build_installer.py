@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
-BUILD_PY = Path(__file__).resolve().parent.parent / "packaging" / "build.py"
+ROOT = Path(__file__).resolve().parent.parent
+BUILD_PY = ROOT / "packaging" / "build.py"
+SPEC = ROOT / "packaging" / "snipdraw.spec"
 
 
 def load_build_module():
@@ -16,6 +18,19 @@ def load_build_module():
 
 
 build = load_build_module()
+
+
+def test_macos_bundle_version_follows_runtime_version():
+    spec_text = SPEC.read_text(encoding="utf-8")
+    init_text = (ROOT / "snipdraw" / "__init__.py").read_text(encoding="utf-8")
+    runtime_version = build.project_version()
+
+    assert runtime_version == "0.2.0"
+    assert "APP_VERSION = _project_version()" in spec_text
+    assert '"CFBundleShortVersionString": APP_VERSION' in spec_text
+    assert '"CFBundleVersion": APP_VERSION' in spec_text
+    assert "CFBundleShortVersionString\": \"0.1.0" not in spec_text
+    assert "__version__ = \"0.2.0\"" in init_text
 
 
 def test_installer_name_carries_version():

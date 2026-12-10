@@ -11,13 +11,26 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QMouseEvent
-from PySide6.QtWidgets import QApplication, QSpinBox
+from PySide6.QtGui import (
+    QColor,
+    QFocusEvent,
+    QImage,
+    QInputMethodEvent,
+    QKeyEvent,
+    QMouseEvent,
+)
+from PySide6.QtWidgets import QApplication, QSpinBox, QTextEdit
 
 from snipdraw.core.capture import Frame
 from snipdraw.core.geometry import ScreenGeometry
-from snipdraw.ui.overlay.shapes import Style
-from snipdraw.ui.overlay.window import Mode, OverlayWindow
+from snipdraw.ui.overlay.shapes import MosaicPenShape, Style
+from snipdraw.ui.overlay.window import (
+    LEVEL_ABOVE_SYSTEM,
+    LEVEL_TEXT_INPUT,
+    InlineTextEdit,
+    Mode,
+    OverlayWindow,
+)
 
 
 @pytest.fixture(scope="module")
@@ -78,6 +91,36 @@ def test_drag_inside_selection_draws_shape(app):
     assert window.model.shapes[0].kind == "rect"
     image = window.composed()
     assert (image.width(), image.height()) == (300, 220)
+    window.deleteLater()
+
+
+def test_rect_drag_up_left_keeps_anchor_and_normalizes(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+
+    drag(window, QPointF(280, 220), QPointF(150, 120))
+
+    shape = window.model.shapes[0]
+    assert shape.kind == "rect"
+    assert shape.rect == QRectF(150, 120, 130, 100)
+    window.deleteLater()
+
+
+def test_drag_along_left_edge_resizes_selection(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+
+    # 左侧边中点不是 8 个手柄之一，但整条边都应能拖拽。
+    drag(window, QPointF(100, 120), QPointF(80, 120))
+
+    selection = window._selection_phys
+    assert selection is not None
+    assert selection.left() == 80
+    assert selection.top() == 80
+    assert selection.right() == 400
+    assert selection.bottom() == 300
     window.deleteLater()
 
 
@@ -164,4 +207,140 @@ def test_compose_matches_toolbar_color_and_default_width(app):
     shape = window.model.shapes[0]
     assert shape.style.color.name() == "#00ff00"
     assert shape.style.width == 3.0
+    window.deleteLater()
+
+
+def test_text_editor_starts_at_click_and_supports_newline(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+    window._toolbar.select_tool("text")
+
+    send(window, QEvent.Type.MouseButtonPress, 150, 120)
+    edit = window._text_edit
+    assert isinstance(edit, QTextEdit)
+    assert edit.x() == 150
+    assert edit.y() == 120
+    assert window._text_pos == QPointF(150, 120)
+    assert edit.viewport().width() == 246
+    assert "#ff3b30" in edit.styleSheet()
+
+    # 普通回车只换行，不提交；Ctrl/Cmd+Enter 才完成输入。
+    QApplication.sendEvent(
+        edit,
+        QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+    )
+    assert window._text_edit is edit
+
+    edit.setPlainText("第一行\n第二行")
+    QApplication.processEvents()
+    assert edit.toPlainText() == "第一行\n第二行"
+    expected_width = edit.viewport().width()
+
+    window._close_text_edit(commit=True)
+    shape = window.model.shapes[0]
+    assert shape.kind == "text"
+    assert shape.text == "第一行\n第二行"
+    assert shape.width == expected_width
+    assert shape.position == QPointF(150, 120)
+    assert not window.composed().isNull()
+    window.deleteLater()
+
+
+def test_text_editor_commits_ime_composition(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+    window._toolbar.select_tool("text")
+
+    send(window, QEvent.Type.MouseButtonPress, 150, 120)
+    edit = window._text_edit
+    assert isinstance(edit, InlineTextEdit)
+
+    preedit = QInputMethodEvent("nihao", [])
+    QApplication.sendEvent(edit, preedit)
+    assert edit.preedit_text() == "nihao"
+    assert edit.toPlainText() == ""
+
+    cursor_rect = edit.inputMethodQuery(Qt.InputMethodQuery.ImCursorRectangle)
+    assert cursor_rect is not None
+    assert float(cursor_rect.width()) >= 0
+
+    commit = QInputMethodEvent("", [])
+    commit.setCommitString("你好")
+    QApplication.sendEvent(edit, commit)
+    assert edit.toPlainText() == "你好"
+    assert edit.preedit_text() == ""
+
+    window._close_text_edit(commit=True)
+    assert window.model.shapes[0].text == "你好"
+    window.deleteLater()
+
+
+def test_text_editor_defers_focus_out_while_composing(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+    window._toolbar.select_tool("text")
+
+    send(window, QEvent.Type.MouseButtonPress, 150, 120)
+    edit = window._text_edit
+    QApplication.sendEvent(edit, QInputMethodEvent("nihao", []))
+
+    focus_out = QFocusEvent(QEvent.Type.FocusOut, Qt.FocusReason.MouseFocusReason)
+    QApplication.sendEvent(edit, focus_out)
+    assert window._text_edit is edit
+
+    QApplication.processEvents()
+    assert window._text_edit is None
+    assert window.model.shapes[0].text == "nihao"
+    window.deleteLater()
+
+
+def test_text_input_temporarily_lowers_macos_window_level(app, monkeypatch):
+    levels: list[int] = []
+    monkeypatch.setattr(
+        "snipdraw.ui.overlay.window.raise_above_system",
+        lambda _widget, level: levels.append(level) or True,
+    )
+
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+    window._toolbar.select_tool("text")
+
+    send(window, QEvent.Type.MouseButtonPress, 150, 120)
+    assert LEVEL_TEXT_INPUT in levels
+
+    window._close_text_edit(commit=False)
+    assert LEVEL_ABOVE_SYSTEM in levels
+    window.deleteLater()
+
+
+def test_mosaic_tool_draws_freehand_stroke(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+    window._toolbar.select_tool("mosaic")
+
+    drag(window, QPointF(150, 120), QPointF(250, 200))
+
+    shape = window.model.shapes[0]
+    assert shape.kind == "mosaic"
+    assert isinstance(shape, MosaicPenShape)
+    assert len(shape.points) >= 2
+    assert not window.composed().isNull()
+    window.deleteLater()
+
+
+def test_save_as_action_is_emitted(app):
+    window = OverlayWindow(make_frame())
+    window.show()
+    drag(window, QPointF(100, 80), QPointF(400, 300))
+
+    captured: list[str] = []
+    window.finished.connect(lambda _image, action, _scale, _position: captured.append(action))
+    window._toolbar.saveAsRequested.emit()
+
+    assert captured == ["save_as"]
     window.deleteLater()

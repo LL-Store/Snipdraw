@@ -1,6 +1,6 @@
 ; Snipdraw 的 Windows 安装包脚本（Inno Setup 6）。
 ; 由 packaging/build.py 调用，版本与路径通过 /D 传入：
-;   ISCC.exe /DAppVersion=0.1.0 /DSourceDir=<dist\Snipdraw> /DOutputDir=<release> installer.iss
+;   ISCC.exe /DAppVersion=0.2.0 /DSourceDir=<dist\Snipdraw> /DOutputDir=<release> installer.iss
 ;
 ; 安装策略：装到当前用户目录（%LOCALAPPDATA%\Programs\Snipdraw），不需要管理员；
 ; 卸载不删用户配置（配置在 QStandardPaths 的 AppConfigLocation 下）。

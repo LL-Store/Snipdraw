@@ -9,8 +9,18 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass, field
 
-from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPen, QPolygonF
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QFontMetrics,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QPen,
+    QPolygonF,
+)
 
 
 @dataclass
@@ -182,31 +192,64 @@ class HighlightShape(PenShape):
 class TextShape(Shape):
     kind = "text"
 
-    def __init__(self, position: QPointF, text: str, style: Style) -> None:
+    def __init__(
+        self,
+        position: QPointF,
+        text: str,
+        style: Style,
+        width: float | None = None,
+    ) -> None:
         super().__init__(style)
         self.position = position
         self.text = text
+        # 输入框宽度（物理像素）。有宽度时按宽度自动换行，避免长文本只能横向滚动。
+        self.width = width
 
     def _font(self, unit: float) -> QFont:
         font = QFont()
         font.setPixelSize(max(6, int(round(self.style.font_size * unit))))
         return font
 
+    def _text_rect(self, unit: float) -> QRectF:
+        font = self._font(unit)
+        metrics = QFontMetrics(font)
+        if self.width is not None and self.width > 0:
+            bounds = metrics.boundingRect(
+                QRect(0, 0, int(self.width), 100_000),
+                int(Qt.TextFlag.TextWordWrap),
+                self.text,
+            )
+            # 换行宽度用于排版；命中区域按实际文字边界计算，避免短文本也占满整行。
+            return QRectF(
+                self.position.x(),
+                self.position.y(),
+                bounds.width(),
+                bounds.height(),
+            )
+
+        lines = self.text.split("\n")
+        width = max(metrics.horizontalAdvance(line) for line in lines) if lines else 1
+        height = metrics.lineSpacing() * max(1, len(lines))
+        return QRectF(self.position.x(), self.position.y(), width, height)
+
     def bounds(self) -> QRectF:
         # 用 1.0 单位估算，再按字号放大；只要够用来做命中与移动
-        lines = self.text.split("\n")
-        width = max(len(line) for line in lines) if lines else 1
-        height = len(lines) * self.style.font_size * 1.35
-        return QRectF(
-            self.position.x(),
-            self.position.y(),
-            width * self.style.font_size * 0.72,
-            height,
-        )
+        return self._text_rect(1.0)
 
     def paint(self, painter: QPainter, base: QImage, unit: float) -> None:
         painter.setFont(self._font(unit))
         painter.setPen(QColor(self.style.color))
+        if self.width is not None and self.width > 0:
+            rect = self._text_rect(unit)
+            painter.drawText(
+                rect,
+                Qt.AlignmentFlag.AlignLeft
+                | Qt.AlignmentFlag.AlignTop
+                | Qt.TextFlag.TextWordWrap,
+                self.text,
+            )
+            return
+
         metrics = painter.fontMetrics()
         x = self.position.x()
         y = self.position.y() + metrics.ascent()
@@ -218,7 +261,12 @@ class TextShape(Shape):
         return self.bounds().adjusted(-tolerance, -tolerance, tolerance, tolerance).contains(point)
 
     def translated(self, delta: QPointF) -> "TextShape":
-        return TextShape(self.position + delta, self.text, self.style.copy())
+        return TextShape(
+            self.position + delta,
+            self.text,
+            self.style.copy(),
+            self.width,
+        )
 
 
 class MosaicShape(Shape):
@@ -255,6 +303,64 @@ class MosaicShape(Shape):
 
     def translated(self, delta: QPointF) -> "MosaicShape":
         return MosaicShape(self.rect.translated(delta), self.style.copy(), self.block)
+
+
+class MosaicPenShape(PenShape):
+    """自由涂鸦马赛克：沿画笔轨迹取原图缩略块，不烘进像素。"""
+
+    kind = "mosaic"
+
+    def __init__(self, points: list[QPointF], style: Style, block: float = 8.0) -> None:
+        super().__init__(points, style)
+        self.block = block
+
+    def _brush_width(self, unit: float) -> float:
+        block_px = max(2.0, self.block * unit)
+        return max(block_px * 1.5, self.style.width * unit * 4.0)
+
+    def paint(self, painter: QPainter, base: QImage, unit: float) -> None:
+        if len(self.points) < 2:
+            return
+
+        path = QPainterPath(self.points[0])
+        for point in self.points[1:]:
+            path.lineTo(point)
+
+        stroker = QPainterPathStroker()
+        stroker.setWidth(self._brush_width(unit))
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        stroke = stroker.createStroke(path)
+
+        target = stroke.boundingRect().intersected(
+            QRectF(0, 0, base.width(), base.height())
+        )
+        if target.width() < 1 or target.height() < 1:
+            return
+
+        block_px = max(2, int(round(self.block * unit)))
+        source = base.copy(target.toAlignedRect())
+        columns = max(1, int(target.width()) // block_px)
+        rows = max(1, int(target.height()) // block_px)
+        small = source.scaled(
+            columns,
+            rows,
+            Qt.AspectRatioMode.IgnoreAspectRatio,
+            Qt.TransformationMode.FastTransformation,
+        )
+
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.setClipPath(stroke)
+        painter.drawImage(target, small)
+        painter.restore()
+
+    def translated(self, delta: QPointF) -> "MosaicPenShape":
+        return MosaicPenShape(
+            [point + delta for point in self.points],
+            self.style.copy(),
+            self.block,
+        )
 
 
 class BadgeShape(Shape):
